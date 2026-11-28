@@ -66,6 +66,17 @@ enum CodexPaths {
 
     static var configBackupURL: URL { self.codexRoot.appendingPathComponent("config.toml.bak-codexbar-last") }
     static var authBackupURL: URL { self.codexRoot.appendingPathComponent("auth.json.bak-codexbar-last") }
+    static var desktopGlobalStateJSONURL: URL { self.codexRoot.appendingPathComponent(".codex-global-state.json") }
+    static var desktopGlobalStateJSONBackupURL: URL {
+        self.codexRoot.appendingPathComponent(".codex-global-state.json.bak-codexbar-last")
+    }
+    static var desktopGlobalStateSQLiteURL: URL { self.codexRoot.appendingPathComponent(".codex-global-state.sqlite") }
+    static var desktopGlobalStateSQLitePreviousURL: URL {
+        self.codexRoot.appendingPathComponent(".codex-global-state.sqlite.previous")
+    }
+    static var desktopCatalogSQLiteURL: URL {
+        self.codexRoot.appendingPathComponent("sqlite", isDirectory: true).appendingPathComponent("codex.db")
+    }
 
     static func ensureDirectories() throws {
         try FileManager.default.createDirectory(at: self.codexRoot, withIntermediateDirectories: true)

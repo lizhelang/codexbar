@@ -45,6 +45,8 @@ struct CodexSyncService: CodexSynchronizing {
     private let removeFileIfPresent: (URL) throws -> Void
     private let loadServiceTierCatalog: () -> CodexServiceTierCatalog?
     private let webSocketSupportDirective: (CodexBarConfig, ResolvedCodexRoute) -> CodexWebSocketSupportDirective
+    private let syncDesktopStateForAccountSwitch: (Data?, Data) throws -> Void
+    private let alignThreadModelProvider: (String) throws -> Void
     private static let remoteConnectionProviderName = "CodexbarRemote"
     private static let managedProviderPrefix = "codexbar."
     private static let openAIBackendBaseURL = "https://chatgpt.com/backend-api/codex"
@@ -113,6 +115,15 @@ struct CodexSyncService: CodexSynchronizing {
         },
         webSocketSupportDirective: @escaping (CodexBarConfig, ResolvedCodexRoute) -> CodexWebSocketSupportDirective = { config, route in
             CodexWebSocketSupportCoordinator.live.directive(for: config, route: route)
+        },
+        syncDesktopStateForAccountSwitch: @escaping (Data?, Data) throws -> Void = { previousAuthData, newAuthData in
+            try CodexDesktopStateContinuityService.live.syncProjectsForAccountSwitch(
+                previousAuthData: previousAuthData,
+                newAuthData: newAuthData
+            )
+        },
+        alignThreadModelProvider: @escaping (String) throws -> Void = { targetProvider in
+            try CodexThreadProviderAlignmentService.live.alignThreads(to: targetProvider)
         }
     ) {
         self.ensureDirectories = ensureDirectories
@@ -124,6 +135,8 @@ struct CodexSyncService: CodexSynchronizing {
         self.removeFileIfPresent = removeFileIfPresent
         self.loadServiceTierCatalog = loadServiceTierCatalog
         self.webSocketSupportDirective = webSocketSupportDirective
+        self.syncDesktopStateForAccountSwitch = syncDesktopStateForAccountSwitch
+        self.alignThreadModelProvider = alignThreadModelProvider
     }
 
     func synchronize(config: CodexBarConfig) throws {
@@ -133,12 +146,16 @@ struct CodexSyncService: CodexSynchronizing {
         let previousTomlData = self.readData(CodexPaths.configTomlURL)
         let existingTomlText = self.readString(CodexPaths.configTomlURL) ?? ""
 
+        let directive = self.webSocketSupportDirective(config, route)
+        let modelProviderName = self.modelProviderName(for: route, directive: directive)
         let authData = try self.renderAuthJSON(route: route)
         let renderedToml = try self.renderConfigTOML(
             config: config,
             existingText: existingTomlText,
             global: config.global,
-            route: route
+            route: route,
+            directive: directive,
+            modelProviderName: modelProviderName
         )
         guard let tomlData = renderedToml.data(using: .utf8) else { return }
 
@@ -158,6 +175,19 @@ struct CodexSyncService: CodexSynchronizing {
             }
             try? self.restoreSnapshot(previousTomlData, at: CodexPaths.configTomlURL)
             throw error
+        }
+
+        if let authData {
+            do {
+                try self.syncDesktopStateForAccountSwitch(previousAuthData, authData)
+            } catch {
+                NSLog("codexbar 同步桌面端项目状态失败（非致命）：%@", error.localizedDescription)
+            }
+        }
+        do {
+            try self.alignThreadModelProvider(modelProviderName)
+        } catch {
+            NSLog("codexbar 对齐会话提供商失败（非致命）：%@", error.localizedDescription)
         }
     }
 
@@ -219,6 +249,15 @@ struct CodexSyncService: CodexSynchronizing {
         guard text != existing else { return }
         try self.ensureDirectories()
         try self.writeSecureFile(Data(text.utf8), CodexPaths.configTomlURL)
+
+        if let newProvider = self.rootSettingValue(text, key: "model_provider"),
+           newProvider != selected {
+            do {
+                try self.alignThreadModelProvider(newProvider)
+            } catch {
+                NSLog("codexbar 对齐会话提供商失败（非致命）：%@", error.localizedDescription)
+            }
+        }
     }
 
     private func restoreSnapshot(_ snapshot: Data?, at url: URL) throws {
@@ -293,12 +332,12 @@ struct CodexSyncService: CodexSynchronizing {
         config: CodexBarConfig,
         existingText: String,
         global: CodexBarGlobalSettings,
-        route: ResolvedCodexRoute
+        route: ResolvedCodexRoute,
+        directive: CodexWebSocketSupportDirective,
+        modelProviderName: String
     ) throws -> String {
         var text = existingText
         let provider = route.targetProvider
-        let directive = self.webSocketSupportDirective(config, route)
-        let modelProviderName = self.modelProviderName(for: route, directive: directive)
         let modelProviderValue = self.quote(modelProviderName)
 
         text = self.upsertSetting(text, key: "model_provider", value: modelProviderValue)
@@ -459,9 +498,23 @@ struct CodexSyncService: CodexSynchronizing {
             ? self.normalizedProviderBaseURL(trimmedBaseURL)
             : trimmedBaseURL
 
+        let trimmedLabel = provider.label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayName: String
+        if trimmedLabel.caseInsensitiveCompare("OpenAI") == .orderedSame {
+            if let upstream = provider.baseURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+               let host = URLComponents(string: upstream)?.host?.trimmingCharacters(in: .whitespacesAndNewlines),
+               host.isEmpty == false {
+                displayName = "\(trimmedLabel) (\(host))"
+            } else {
+                displayName = "\(trimmedLabel) (Compatible)"
+            }
+        } else {
+            displayName = provider.label
+        }
+
         var lines = [
             "[model_providers.\(self.quote(Self.providerIdentifier(for: provider)))]",
-            "name = \(self.quote(provider.label))",
+            "name = \(self.quote(displayName))",
             "wire_api = \"responses\"",
             "requires_openai_auth = \(requiresOpenAIAuth)",
             "base_url = \(self.quote(normalizedBaseURL))",

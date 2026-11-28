@@ -1170,6 +1170,115 @@ final class CodexSyncServiceTests: CodexBarTestCase {
         XCTAssertEqual(try Data(contentsOf: CodexPaths.authURL), validOAuth)
     }
 
+    func testCompatibleProviderNamedOpenAIDisambiguatesConfigName() throws {
+        var relay = self.compatibleProvider(id: "openai-relay", wire: .responses)
+        relay.label = "OpenAI"
+        relay.baseURL = "https://relay.example.com/v1"
+
+        let openRouterAccount = CodexBarProviderAccount(
+            id: "acct-openrouter",
+            kind: .apiKey,
+            label: "OpenAI",
+            apiKey: "fixture-openrouter-key"
+        )
+        let openRouterNamedOpenAI = CodexBarProvider(
+            id: "openrouter-named-openai",
+            kind: .openRouter,
+            label: "openai",
+            defaultModel: "openai/gpt-5",
+            selectedModelID: "openai/gpt-5",
+            activeAccountId: openRouterAccount.id,
+            accounts: [openRouterAccount]
+        )
+
+        let config = CodexBarConfig(
+            active: CodexBarActiveSelection(providerId: relay.id, accountId: relay.activeAccountId),
+            providers: [relay, openRouterNamedOpenAI]
+        )
+
+        try CodexSyncService().synchronize(config: config)
+
+        let text = try String(contentsOf: CodexPaths.configTomlURL, encoding: .utf8)
+        XCTAssertTrue(text.contains(#"name = "OpenAI (relay.example.com)""#))
+        XCTAssertTrue(text.contains(#"name = "openai (Compatible)""#))
+        XCTAssertFalse(text.contains("name = \"OpenAI\"\n"))
+    }
+
+    func testSynchronizeAndProviderDefinitionSyncInvokeContinuityAndAlignmentHooksNonFatally() throws {
+        let provider = self.compatibleProvider(id: "relay", wire: .responses)
+        let oauthAccount = CodexBarProviderAccount(
+            id: "acct_new",
+            kind: .oauthTokens,
+            label: "new@example.com",
+            email: "new@example.com",
+            openAIAccountId: "acct_new",
+            accessToken: "access-new",
+            refreshToken: "refresh-new",
+            idToken: "id-new"
+        )
+        let oauthProvider = CodexBarProvider(
+            id: "openai-oauth",
+            kind: .openAIOAuth,
+            label: "OpenAI",
+            activeAccountId: oauthAccount.id,
+            accounts: [oauthAccount]
+        )
+        let config = CodexBarConfig(
+            active: CodexBarActiveSelection(providerId: oauthProvider.id, accountId: oauthAccount.id),
+            providers: [oauthProvider, provider]
+        )
+
+        var continuityCalls = 0
+        var alignedProviders: [String] = []
+        let service = CodexSyncService(
+            syncDesktopStateForAccountSwitch: { _, _ in
+                continuityCalls += 1
+                throw SyncFailure.configWriteFailed
+            },
+            alignThreadModelProvider: { target in
+                alignedProviders.append(target)
+                throw SyncFailure.configWriteFailed
+            }
+        )
+
+        // 即使内部连续性与对齐钩子抛出错误，synchronize 仍应成功返回。
+        try service.synchronize(config: config)
+        XCTAssertEqual(continuityCalls, 1)
+        XCTAssertEqual(alignedProviders, ["openai"])
+
+        // 根级 model_provider 未变化时，synchronizeProviderDefinitions 不触发对齐钩子。
+        var updatedConfig = config
+        updatedConfig.providers[1].accounts[0].apiKey = "rotated-key"
+        try service.synchronizeProviderDefinitions(config: updatedConfig)
+        XCTAssertEqual(alignedProviders, ["openai"])
+
+        // 切到兼容中转时，应触发对齐钩子为 codexbar.relay，且不改写 auth.json，不触发账号切换连续性钩子。
+        var relayConfig = config
+        relayConfig.active = CodexBarActiveSelection(providerId: provider.id, accountId: provider.activeAccountId)
+        try service.synchronize(config: relayConfig)
+        XCTAssertEqual(continuityCalls, 1)
+        XCTAssertEqual(alignedProviders, ["openai", "codexbar.relay"])
+
+        // 根级 model_provider 变化（如清空第三方服务恢复内置 openai）时，应触发对齐钩子。
+        let retiredTOML = Data(
+            """
+            model_provider = "codexbar.retired"
+
+            [model_providers."codexbar.retired"]
+            name = "Retired"
+            experimental_bearer_token = "third-party-fixture-key"
+            """.utf8
+        )
+        let validOAuth = Data(
+            #"{"auth_mode":"chatgpt","OPENAI_API_KEY":null,"tokens":{"access_token":"access-valid","refresh_token":"refresh-valid","id_token":"id-valid","account_id":"openai-valid"}}"#.utf8
+        )
+        try CodexPaths.writeSecureFile(retiredTOML, to: CodexPaths.configTomlURL)
+        try CodexPaths.writeSecureFile(validOAuth, to: CodexPaths.authURL)
+
+        try service.synchronizeProviderDefinitions(config: CodexBarConfig())
+        XCTAssertEqual(alignedProviders, ["openai", "codexbar.relay", "openai"])
+    }
+
     private func compatibleProvider(id: String, wire: CodexBarWireAPI) -> CodexBarProvider {
         let account = CodexBarProviderAccount(id: "account-\(id)", kind: .apiKey, label: id, apiKey: "fixture-key-\(id)")
         return CodexBarProvider(
