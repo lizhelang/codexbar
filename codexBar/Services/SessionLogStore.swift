@@ -322,6 +322,7 @@ final class SessionLogStore: @unchecked Sendable, RecordsSourceSnapshotLoading, 
     private var cachedRecordsSnapshot = RecordsSourceSnapshot(
         generatedAt: .distantPast, refreshMode: .incremental, sessions: [], warnings: []
     )
+    private var didLoadPersistedCache = false
     private var sessionCache: [URL: CachedSessionRecord] = [:]
     private var sessionLifecycleCache: [URL: CachedSessionLifecycleRecord] = [:]
     /// The running-thread refresh asks for a handful of session ids every few seconds; re-walking every
@@ -367,18 +368,25 @@ final class SessionLogStore: @unchecked Sendable, RecordsSourceSnapshotLoading, 
         self.persistedUsageLedgerURL = persistedUsageLedgerURL
             ?? persistedCacheURL.deletingLastPathComponent().appendingPathComponent("cost-event-ledger.json")
         self.billableCostCalculator = billableCostCalculator
+    }
 
+    private func ensurePersistedCacheLoadedLocked() {
+        guard self.didLoadPersistedCache == false else { return }
+        self.didLoadPersistedCache = true
         let loadedSessionCache = self.loadPersistedCache()
         self.sessionCache = loadedSessionCache
         self.seedSessionCache = loadedSessionCache
         let cachedRecords = Array(loadedSessionCache.values)
         let cacheDate = (try? self.fileManager.attributesOfItem(atPath: self.persistedCacheURL.path)[.modificationDate]) as? Date
-        self.cachedRecordsSnapshot = RecordsSourceSnapshot(
+        let snapshot = RecordsSourceSnapshot(
             generatedAt: cacheDate ?? .distantPast,
             refreshMode: .incremental,
             sessions: self.historicalSessionRecords(from: cachedRecords),
             warnings: cachedRecords.compactMap(\.scanWarning)
         )
+        self.recordsSnapshotLock.withLock {
+            self.cachedRecordsSnapshot = snapshot
+        }
     }
 
     convenience init(
@@ -436,6 +444,9 @@ final class SessionLogStore: @unchecked Sendable, RecordsSourceSnapshotLoading, 
 
     func historicalModels(refreshSessionCache: Bool = false) -> [String] {
         self.queue.sync {
+            if refreshSessionCache == false {
+                self.ensurePersistedCacheLoadedLocked()
+            }
             let cachedSessions = refreshSessionCache ? self.refreshCachedSessionsLocked() : Array(self.sessionCache.values)
             var models = Set(cachedSessions.compactMap(\.record?.model))
             for cached in cachedSessions {
@@ -453,6 +464,9 @@ final class SessionLogStore: @unchecked Sendable, RecordsSourceSnapshotLoading, 
     /// A read of the last completed scan projection; no directory enumeration, log parsing or ledger writes.
     func loadCachedRecordsSourceSnapshot() async throws -> RecordsSourceSnapshot {
         try Task.checkCancellation()
+        self.queue.sync {
+            self.ensurePersistedCacheLoadedLocked()
+        }
         return self.recordsSnapshotLock.withLock { self.cachedRecordsSnapshot }
     }
 
@@ -559,6 +573,9 @@ final class SessionLogStore: @unchecked Sendable, RecordsSourceSnapshotLoading, 
                 )
             }
 
+            if refreshedSessions == nil {
+                self.ensurePersistedCacheLoadedLocked()
+            }
             let cachedSessions = refreshedSessions?.records ?? Array(self.sessionCache.values)
             for cached in cachedSessions {
                 guard let record = cached.record else { continue }
@@ -630,6 +647,11 @@ final class SessionLogStore: @unchecked Sendable, RecordsSourceSnapshotLoading, 
     ) throws -> RefreshedCachedSessions {
         let scanResult = try self.sessionFilesThrowing(collectWarnings: collectWarnings)
         let files = scanResult.files
+        if rebuildAll == false {
+            self.ensurePersistedCacheLoadedLocked()
+        } else {
+            self.didLoadPersistedCache = true
+        }
         let previousSessionCache = rebuildAll ? [:] : self.sessionCache
 
         var nextSessionCache: [URL: CachedSessionRecord] = [:]
@@ -2263,21 +2285,23 @@ final class SessionLogStore: @unchecked Sendable, RecordsSourceSnapshotLoading, 
     }
 
     private func loadPersistedCache() -> [URL: CachedSessionRecord] {
-        guard let data = try? Data(contentsOf: self.persistedCacheURL) else { return [:] }
+        autoreleasepool {
+            guard let data = try? Data(contentsOf: self.persistedCacheURL) else { return [:] }
 
-        let decoder = self.makePersistedJSONDecoder()
+            let decoder = self.makePersistedJSONDecoder()
 
-        guard let persisted = try? decoder.decode(PersistedCache.self, from: data),
-              persisted.version == self.persistedCacheVersion else {
-            return [:]
+            guard let persisted = try? decoder.decode(PersistedCache.self, from: data),
+                  persisted.version == self.persistedCacheVersion else {
+                return [:]
+            }
+
+            var cache: [URL: CachedSessionRecord] = [:]
+            cache.reserveCapacity(persisted.files.count)
+            for (path, record) in persisted.files {
+                cache[URL(fileURLWithPath: path)] = record
+            }
+            return cache
         }
-
-        var cache: [URL: CachedSessionRecord] = [:]
-        cache.reserveCapacity(persisted.files.count)
-        for (path, record) in persisted.files {
-            cache[URL(fileURLWithPath: path)] = record
-        }
-        return cache
     }
 
     private func loadPersistedUsageLedger() -> PersistedUsageLedger {

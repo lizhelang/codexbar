@@ -92,11 +92,13 @@ nonisolated struct AntigravityUsageCollector: ToolUsageCollecting {
                    cached.earliestSkippedFutureAt.map({ $0 > now }) ?? true {
                     parsed = cached
                 } else {
-                    let size = try candidate.file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-                    guard size <= 64 * 1024 * 1024 else { throw ReadError.tooLarge }
-                    let data = try Data(contentsOf: candidate.file, options: .mappedIfSafe)
-                    guard data.count <= 64 * 1024 * 1024 else { throw ReadError.tooLarge }
-                    parsed = Self.parse(data, sessionID: candidate.sessionID, now: now)
+                    parsed = try autoreleasepool {
+                        let size = try candidate.file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                        guard size <= 64 * 1024 * 1024 else { throw ReadError.tooLarge }
+                        let data = try Data(contentsOf: candidate.file, options: .mappedIfSafe)
+                        guard data.count <= 64 * 1024 * 1024 else { throw ReadError.tooLarge }
+                        return Self.parse(data, sessionID: candidate.sessionID, now: now)
+                    }
                     if let stamp { Self.parsedTranscripts.store(parsed, for: path, stamp: stamp) }
                 }
                 malformed += parsed.malformed
@@ -128,7 +130,9 @@ nonisolated struct AntigravityUsageCollector: ToolUsageCollecting {
         for (database, _) in orderedDatabases {
             let sessionID = database.deletingPathExtension().lastPathComponent
             do {
-                let generations = try Self.generations(in: database)
+                let generations = try autoreleasepool {
+                    try Self.generations(in: database)
+                }
                 exportedSessions.insert(sessionID)
                 for generation in generations {
                     if generation.timestamp == nil,

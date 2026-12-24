@@ -69,13 +69,15 @@ nonisolated struct ClaudeCodeUsageCollector: ToolUsageCollecting {
         var nextCacheEntries: [String: CachedTranscript] = [:]
         for file in files {
             let path = file.standardizedFileURL.path
-            guard let result = Self.parseState(
-                for: file,
-                path: path,
-                cached: cache.entry(for: path),
-                now: now,
-                decoder: decoder
-            ) else {
+            guard let result = autoreleasepool(invoking: {
+                Self.parseState(
+                    for: file,
+                    path: path,
+                    cached: cache.entry(for: path),
+                    now: now,
+                    decoder: decoder
+                )
+            }) else {
                 readFailed = true
                 continue
             }

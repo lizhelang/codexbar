@@ -52,4 +52,19 @@ final class LocalScanSkippingTests: XCTestCase {
         XCTAssertNotEqual(monitor.currentChangeCount, before)
         XCTAssertTrue(gate.shouldScan(maximumAge: 900, uptime: 200))
     }
+
+    func testSessionLogStoreLazyLoadsPersistedCacheOnDemand() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("SessionLogStoreLazy-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let cacheURL = root.appendingPathComponent("cost-session-cache.json")
+        try Data("{corrupt".utf8).write(to: cacheURL)
+
+        let store = SessionLogStore(codexRootURL: root, persistedCacheURL: cacheURL)
+        XCTAssertEqual(store.costUsageIndexURL.lastPathComponent, "cost-usage.sqlite")
+        let snapshot = try await store.loadCachedRecordsSourceSnapshot()
+        XCTAssertTrue(snapshot.sessions.isEmpty)
+    }
 }

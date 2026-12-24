@@ -41,8 +41,10 @@ nonisolated struct DeepSeekHarnessUsageCollector: ToolUsageCollecting {
                 // Decompressing and parsing every session on each scan dominated this collector; reuse
                 // the result for files whose inode, size and modification time have not changed.
                 let parsed = try Self.parsedSessions.value(for: file.standardizedFileURL.path) {
-                    let bytes = try sessionBytes(at: file)
-                    return parseSession(bytes, sessionName: file.deletingLastPathComponent().lastPathComponent)
+                    try autoreleasepool {
+                        let bytes = try sessionBytes(at: file)
+                        return parseSession(bytes, sessionName: file.deletingLastPathComponent().lastPathComponent)
+                    }
                 }
                 records.append(contentsOf: parsed.records)
                 malformedLines += parsed.malformedLines

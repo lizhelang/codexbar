@@ -25,8 +25,8 @@ final class ToolUsageStore: ObservableObject {
     private let cacheURL: URL
     private let cacheQueue = DispatchQueue(label: "codexbar.tool-usage-cache", qos: .utility)
     private var lastScanAt: Date?
-    /// FSEvents-backed: periodic scans of unchanged local transcripts are skipped, with a safety rescan.
-    private var localScanGate = LocalScanGate()
+    /// FSEvents-backed per-client gates: a write to one tool's transcripts only triggers that client's collector.
+    private var localScanGates: [ToolUsageClient: LocalScanGate] = [:]
     private let localScanMaximumAge: TimeInterval = 15 * 60
     private var lastCursorAttemptAt: Date?
     private var pendingRefresh = false
@@ -123,24 +123,41 @@ final class ToolUsageStore: ObservableObject {
         let importRevision = self.cursorImportRevision
         let calendar = Calendar.current
 
-        // Every collector must name its directories for a skip to be safe; injected test doubles do not.
-        var unchangedResults: [ToolUsageSnapshot]?
-        if collectors.allSatisfy({ !$0.watchedPaths.isEmpty }) {
-            self.localScanGate.watch(collectors.flatMap(\.watchedPaths))
-            if !force, !self.localScanGate.shouldScan(maximumAge: self.localScanMaximumAge) {
-                let previous = collectors.compactMap { self.snapshots[$0.client]?.refreshed(at: now) }
-                if previous.count == collectors.count { unchangedResults = previous }
+        // Watch each collector's own directories independently so frequent writes in one tool
+        // (e.g. an active Antigravity or Claude session) do not force all other collectors to rescan.
+        let activeClients = Set(collectors.map(\.client))
+        self.localScanGates = self.localScanGates.filter { activeClients.contains($0.key) }
+
+        var reusedResults: [ToolUsageSnapshot] = []
+        var collectorsToRun: [any ToolUsageCollecting] = []
+        for collector in collectors {
+            let paths = collector.watchedPaths
+            if paths.isEmpty {
+                collectorsToRun.append(collector)
+                continue
             }
+            var gate = self.localScanGates[collector.client] ?? LocalScanGate()
+            gate.watch(paths)
+            if !force,
+               !gate.shouldScan(maximumAge: self.localScanMaximumAge),
+               let previous = self.snapshots[collector.client]?.refreshed(at: now) {
+                reusedResults.append(previous)
+            } else {
+                gate.markScanStarted()
+                collectorsToRun.append(collector)
+            }
+            self.localScanGates[collector.client] = gate
         }
-        if unchangedResults == nil { self.localScanGate.markScanStarted() }
-        let reusedResults = unchangedResults
-        if let reusedResults, !shouldSyncLegacyCursor {
+        if collectorsToRun.isEmpty, !shouldSyncLegacyCursor {
             self.apply(reusedResults, scannedAt: now, importRevision: importRevision)
             return
         }
 
+        let scheduledCollectors = collectorsToRun
+        let preservedResults = reusedResults
         Task.detached(priority: .utility) {
-            var results = reusedResults ?? collectors.map { $0.collect(now: now, calendar: calendar) }
+            var results = preservedResults
+            results.append(contentsOf: scheduledCollectors.map { $0.collect(now: now, calendar: calendar) })
             if shouldSyncLegacyCursor {
                 do {
                     results.append(try await cursorSyncer.sync(now: now, calendar: calendar))
@@ -404,10 +421,13 @@ final class ToolUsageStore: ObservableObject {
         let cacheURL = self.cacheURL
         let calendar = Calendar.current
         self.cacheQueue.async { [weak self] in
-            guard let size = try? cacheURL.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 32 * 1024 * 1024,
-                  let data = try? Data(contentsOf: cacheURL), data.count <= 32 * 1024 * 1024,
-                  let cached = try? JSONDecoder().decode([ToolUsageSnapshot].self, from: data) else { return }
-            let repriced = cached.map { ToolCostEstimator.reprice($0, calendar: calendar) }
+            let repriced: [ToolUsageSnapshot]? = autoreleasepool {
+                guard let size = try? cacheURL.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 32 * 1024 * 1024,
+                      let data = try? Data(contentsOf: cacheURL), data.count <= 32 * 1024 * 1024,
+                      let cached = try? JSONDecoder().decode([ToolUsageSnapshot].self, from: data) else { return nil }
+                return cached.map { ToolCostEstimator.reprice($0, calendar: calendar) }
+            }
+            guard let repriced else { return }
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 var updated = self.snapshots
@@ -428,11 +448,13 @@ final class ToolUsageStore: ObservableObject {
         let snapshots = ToolUsageClient.allCases.compactMap { self.snapshots[$0] }
         let cacheURL = self.cacheURL
         self.cacheQueue.async {
-            guard let data = try? JSONEncoder().encode(snapshots) else { return }
-            let folder = cacheURL.deletingLastPathComponent()
-            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            guard (try? data.write(to: cacheURL, options: .atomic)) != nil else { return }
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: cacheURL.path)
+            autoreleasepool {
+                guard let data = try? JSONEncoder().encode(snapshots) else { return }
+                let folder = cacheURL.deletingLastPathComponent()
+                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                guard (try? data.write(to: cacheURL, options: .atomic)) != nil else { return }
+                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: cacheURL.path)
+            }
         }
     }
 
