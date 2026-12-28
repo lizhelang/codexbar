@@ -85,8 +85,8 @@
 
 ### 第三方服务与协议兼容性
 
-内置快捷预设仅保留已确认提供 Responses 接口的 DeepSeek、智谱 GLM、OpenRouter 和
-Requesty，新建预设统一使用 Responses。其他服务可在
+内置快捷预设仅保留已确认提供 Responses 接口的 DeepSeek、智谱 GLM、OpenRouter、
+Requesty 和 TrustedRouter，新建预设统一使用 Responses。其他服务可在
 **Custom** 中填写地址、密钥、模型和协议（默认 Responses）。移除快捷预设不会删除
 用户已经保存的服务和账号；预设仅用于简化填写，不代表所有功能均已通过实机验证。
 
@@ -101,14 +101,16 @@ Requesty，新建预设统一使用 Responses。其他服务可在
 | 智谱 GLM | `https://open.bigmodel.cn/api/v1` | `glm-5.3` | [Responses 兼容指南](https://docs.bigmodel.cn/cn/guide/develop/responses/introduction) |
 | OpenRouter | `https://openrouter.ai/api/v1` | 按账号目录选择 | [Responses API](https://openrouter.ai/docs/api/api-reference/responses/create-responses) |
 | Requesty | `https://router.requesty.ai/v1` | `openai-responses/gpt-5` | [Responses API](https://docs.requesty.ai/api-reference/endpoint/responses-create) |
+| TrustedRouter | `https://api.trustedrouter.com/v1` | `openai/gpt-6.1-terra` | [Codex 接入](https://trustedrouter.com/docs/agent-setup?utm_source=codexbar) |
 
-以上于 2026-09-28 核对官方文档。Responses 接口可用不代表功能与 OpenAI 完全一致；
+以上于 2026-09-28 核对官方文档（TrustedRouter 为 2026-12-28）。Responses 接口可用不代表功能与 OpenAI 完全一致；
 例如 DeepSeek 对托管工具和 custom 工具有明确限制，Requesty 的 OpenAI 原生 Responses
 模型使用 `openai-responses/` 前缀。DeepSeek 官方 Responses 的 custom 工具目前仅支持
 `apply_patch`；`exec` 等其他名称会返回 400，联网搜索等部分内置工具也不受支持。
 新建 DeepSeek 配置或添加账号时，会在保存前说明这项限制；可继续保存或返回修改。
 OpenRouter 继续使用现有的 Responses 转发服务，
-不经过 Chat Completions 转换网关。
+不经过 Chat Completions 转换网关。选择 TrustedRouter 预设时会读取其公开模型目录
+（不携带 API Key），可搜索并选择其中支持工具调用的模型。
 
 第三方服务使用 Codex 官方的独立 `model_providers` 配置：每个服务有自己的
 `codexbar.<服务 ID>`、API 地址和认证字段。切换时同时选择服务与模型；普通第三方

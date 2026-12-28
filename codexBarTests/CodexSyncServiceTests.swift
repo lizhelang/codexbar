@@ -1058,6 +1058,7 @@ final class CodexSyncServiceTests: CodexBarTestCase {
             ("deepseek", "https://api.deepseek.com", "deepseek-flash"),
             ("zhipu-glm", "https://open.bigmodel.cn/api/v1", "glm-5.3"),
             ("requesty", "https://router.requesty.ai/v1", "openai-responses/gpt-5"),
+            ("trustedrouter", "https://api.trustedrouter.com/v1", "openai/gpt-6.1-terra"),
         ]
         XCTAssertTrue(CodexBarProviderPresetCatalog.all.allSatisfy { $0.wireAPI == .responses })
         for (id, baseURL, model) in expected {
@@ -1077,6 +1078,7 @@ final class CodexSyncServiceTests: CodexBarTestCase {
             let text = try String(contentsOf: CodexPaths.configTomlURL, encoding: .utf8)
             XCTAssertTrue(text.contains("base_url = \"\(baseURL)\""), id)
             XCTAssertTrue(text.contains("model = \"\(model)\""), id)
+            XCTAssertEqual(text.contains(#"http_headers = { "X-Title" = "codexbar" }"#), id == "trustedrouter", id)
             XCTAssertFalse(text.contains(ChatCompletionsGatewayConfiguration.baseURLString), id)
             XCTAssertFalse(provider.usesChatCompletionsGateway, id)
             XCTAssertFalse(FileManager.default.fileExists(atPath: CodexPaths.authURL.path), id)
