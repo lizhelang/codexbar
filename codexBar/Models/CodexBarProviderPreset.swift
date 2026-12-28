@@ -65,6 +65,8 @@ struct CodexBarProviderPreset: Identifiable, Equatable {
     let quirks: CodexBarChatQuirks
     /// Optional advisory shown in the UI (e.g. native protocol caveats).
     let note: String?
+    /// Public list of all models of the vendor, offered besides `defaultModels`.
+    let modelListURL: URL?
 
     init(
         id: String,
@@ -75,7 +77,8 @@ struct CodexBarProviderPreset: Identifiable, Equatable {
         wireAPI: CodexBarWireAPI = .responses,
         defaultModels: [(String, String)] = [],
         quirks: CodexBarChatQuirks = .standard,
-        note: String? = nil
+        note: String? = nil,
+        modelListURL: URL? = nil
     ) {
         self.id = id
         self.displayName = displayName
@@ -86,6 +89,7 @@ struct CodexBarProviderPreset: Identifiable, Equatable {
         self.defaultModels = defaultModels.map { CodexBarOpenRouterModel(id: $0.0, name: $0.1) }
         self.quirks = quirks
         self.note = note
+        self.modelListURL = modelListURL
     }
 
     var defaultModelID: String? {
@@ -150,6 +154,19 @@ enum CodexBarProviderPresetCatalog {
                 ("openai-responses/gpt-5-mini", "GPT-5 mini"),
                 ("openai-responses/gpt-4.1", "GPT-4.1"),
             ]
+        ),
+        CodexBarProviderPreset(
+            id: "trustedrouter",
+            displayName: "TrustedRouter",
+            group: .foreign,
+            baseURL: "https://api.trustedrouter.com/v1",
+            wireAPI: .responses,
+            defaultModels: [
+                ("openai/gpt-6.1-terra", "GPT-6.1 Terra"),
+                ("openai/gpt-6.2-sol", "GPT-6.2 Sol"),
+                ("openai/gpt-6-luna", "GPT-6 Luna"),
+            ],
+            modelListURL: URL(string: "https://api.trustedrouter.com/v1/models?output_modalities=text&view=compact")
         ),
     ]
 

@@ -5323,6 +5323,10 @@ private struct AddProviderSheet: View {
                     .fixedSize()
                 }
             }
+            if let modelListURL = selectedPreset?.modelListURL {
+                PresetModelListSection(url: modelListURL, modelID: $presetModelID)
+                    .id(modelListURL)
+            }
         }
 
         TextField("Account label", text: $accountLabel)

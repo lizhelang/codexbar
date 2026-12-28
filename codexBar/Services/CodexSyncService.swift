@@ -520,6 +520,9 @@ struct CodexSyncService: CodexSynchronizing {
             "base_url = \(self.quote(normalizedBaseURL))",
             "experimental_bearer_token = \(self.quote(trimmedBearerToken))",
         ]
+        if provider.presetID == "trustedrouter" {
+            lines.append("http_headers = { \"X-Title\" = \"codexbar\" }")
+        }
         if case .write(let enabled) = webSocketSupport,
            !(enabled && provider.usesChatCompletionsGateway) {
             lines.append("supports_websockets = \(enabled)")

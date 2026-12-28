@@ -818,6 +818,11 @@ enum L {
     static var addProviderPresetVendor: String { zh ? "厂商" : "Vendor" }
     static var addProviderWireAPI: String { zh ? "协议" : "Protocol" }
     static var addProviderModel: String { zh ? "模型" : "Model" }
+    static var presetModelListSearch: String { zh ? "搜索模型" : "Search models" }
+    static var presetModelListLoading: String { zh ? "正在读取模型目录…" : "Loading models…" }
+    static var presetModelListFailed: String { zh ? "模型目录读取失败" : "Could not load the model list" }
+    static var presetModelListRetry: String { zh ? "重试" : "Retry" }
+    static func presetModelListCount(_ count: Int) -> String { zh ? "\(count) 个模型" : "\(count) models" }
     static var addProviderWireAPIChatHint: String {
         zh ? "通过本地网关把 Chat Completions 转换为 Responses。" : "Routes through the local gateway converting Chat Completions to Responses."
     }
